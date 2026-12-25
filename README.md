@@ -140,7 +140,7 @@ It answers *"can this provider cover a span this wide?"* — never *"did this pa
 | `cgm_connection_status` | env, credentials, mode (live vs mock) |
 | `cgm_privacy_audit` | Local storage + outbound destinations |
 | `cgm_data_inventory` | Metric catalog + TIR ranges + GMI formula |
-| **`cgm_glucose_now`** | **Most recent EGV + trend** |
+| **`cgm_glucose_now`** | **Most recent EGV + trend.** Always check `latest.timestamp` before relying on a reading. This tool is not for treatment decisions. |
 | `cgm_glucose_window` | All EGVs over last N hours (+ `hours_covered` — see the Libre ~12h limit) |
 | **`cgm_daily_summary`** | **Mean / GMI / CV / 2 TIR profiles — over `hours_covered`, not the requested window** |
 | **`cgm_meal_response`** | **Baseline → peak → return + band** |
