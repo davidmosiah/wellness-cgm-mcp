@@ -16,8 +16,8 @@
 <p align="center">
   <a href="https://github.com/davidmosiah/wellness-cgm-mcp/stargazers"><img src="https://img.shields.io/github/stars/davidmosiah/wellness-cgm-mcp?style=for-the-badge&labelColor=0F172A&color=FBBF24&logo=github" alt="GitHub stars" /></a>
   <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/BUILT_FOR-MCP-7C3AED?style=for-the-badge&labelColor=0F172A" alt="Built for MCP" /></a>
-  <a href="https://github.com/davidmosiah/delx-wellness-hermes"><img src="https://img.shields.io/badge/HERMES-one--command_setup-10B981?style=for-the-badge&labelColor=0F172A" alt="Hermes" /></a>
-  <a href="https://github.com/davidmosiah/delx-wellness-openclaw"><img src="https://img.shields.io/badge/OPENCLAW-one--command_setup-FB923C?style=for-the-badge&labelColor=0F172A" alt="OpenClaw" /></a>
+  <a href="https://github.com/davidmosiah/delx-wellness-hermes"><img src="https://img.shields.io/badge/HERMES-profile_setup-10B981?style=for-the-badge&labelColor=0F172A" alt="Hermes" /></a>
+  <a href="https://github.com/davidmosiah/delx-wellness-openclaw"><img src="https://img.shields.io/badge/OPENCLAW-profile_setup-FB923C?style=for-the-badge&labelColor=0F172A" alt="OpenClaw" /></a>
 </p>
 
 ## Install 0.7.0
@@ -33,9 +33,26 @@ With no provider credentials, `status` should report mock mode. Synthetic readin
 
 When using the archive, replace `npx -y wellness-cgm-mcp@0.7.0` in the examples with `node ./node_modules/wellness-cgm-mcp/dist/index.js`. For stdio clients, set the command to `node` and use the absolute path to that entry file as the only argument. The versioned npm examples require the same version to be available on npm.
 
-> **Optional agent profiles** can reference different connector versions. Check their pins before installing.
-> - [Delx Wellness for Hermes](https://github.com/davidmosiah/delx-wellness-hermes): `npx -y delx-wellness-hermes setup`
-> - [Delx Wellness for OpenClaw](https://github.com/davidmosiah/delx-wellness-openclaw): `npx -y delx-wellness-openclaw setup`
+> **[Set up Wellness CGM](https://wellness.delx.ai/connectors/cgm)** and connect your MCP client. Ask your agent to call `cgm_connection_status` to check the connection before requesting any readings.
+>
+> **This connector is optional.** Choose a command to preview it in Hermes or OpenClaw without saving a profile.
+> The commands use verified GitHub releases. The installers on npm may select older connector versions.
+>
+> [Hermes 0.4.0 and checksum](https://github.com/davidmosiah/delx-wellness-hermes/releases/tag/v0.4.0)
+>
+> ```sh
+> npx --yes --ignore-scripts https://github.com/davidmosiah/delx-wellness-hermes/releases/download/v0.4.0/delx-wellness-hermes-0.4.0.tgz install --connectors wellness_cgm --dry-run
+> ```
+>
+> [OpenClaw 0.3.0 and checksum](https://github.com/davidmosiah/delx-wellness-openclaw/releases/tag/v0.3.0)
+>
+> ```sh
+> npx --yes --ignore-scripts https://github.com/davidmosiah/delx-wellness-openclaw/releases/download/v0.3.0/delx-wellness-openclaw-0.3.0.tgz install --connectors wellness_cgm --dry-run
+> ```
+>
+> Compare the preview with the [published connector versions](https://github.com/davidmosiah/delx-wellness/blob/main/docs/release-index.md). Back up an existing profile and include every connector you want to keep before applying changes.
+>
+> [GitHub v0.7.0](https://github.com/davidmosiah/wellness-cgm-mcp/releases/tag/v0.7.0) includes a downloadable package. [Check the current npm version](https://www.npmjs.com/package/wellness-cgm-mcp?activeTab=versions) before pinning.
 
 ---
 
