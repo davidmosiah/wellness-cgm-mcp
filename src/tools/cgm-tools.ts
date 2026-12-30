@@ -73,6 +73,12 @@ function applyPrivacyMode(payload: Record<string, unknown>, privacy_mode?: strin
   const mode = privacy_mode ?? "structured";
   if (mode !== "summary") return { ...payload, privacy_mode: mode };
   const out: Record<string, unknown> = { ...payload, privacy_mode: mode };
+  if ("profile" in out || "current_profile" in out) {
+    delete out.profile;
+    delete out.current_profile;
+    delete out.summary;
+    delete out.storage_path;
+  }
   if (out.latest && typeof out.latest === "object" && out.latest !== null) {
     const latest = { ...(out.latest as Record<string, unknown>) };
     delete latest.deviceId;
@@ -87,6 +93,7 @@ function applyPrivacyMode(payload: Record<string, unknown>, privacy_mode?: strin
       delete copy.firstName;
       delete copy.lastName;
       delete copy.sensor;
+      delete copy.latest;
       return copy;
     });
   }
@@ -649,7 +656,7 @@ export function registerCgmTools(server: McpServer): void {
         "Returns the shared Delx Wellness profile (~/.delx-wellness/profile.json). Read-only. Surfaces diabetes status / non-DM context so wellness-cgm-mcp can pick the right time-in-range profile (70-180 ADA vs 70-140 metabolic-health).",
       inputSchema: {},
     },
-    async () => {
+    async (params) => {
       const profile = await getProfile();
       return jsonResponse({
         ok: true,
@@ -657,7 +664,7 @@ export function registerCgmTools(server: McpServer): void {
         summary: buildProfileSummary(profile),
         missing_critical: missingCriticalFields(profile),
         storage_path: getProfilePath(),
-      });
+      }, readPrivacyMode(params));
     },
   );
 
@@ -718,7 +725,8 @@ export function registerCgmTools(server: McpServer): void {
         locale: z.enum(["en", "pt-BR"]).optional().describe("Onboarding locale. Defaults to en."),
       },
     },
-    async ({ locale }) => {
+    async (params) => {
+      const { locale } = params;
       const flow = getOnboardingFlow(locale ?? "en");
       const profile = await getProfile();
       return jsonResponse({
@@ -728,7 +736,7 @@ export function registerCgmTools(server: McpServer): void {
         missing_critical: missingCriticalFields(profile),
         cross_connector_hint:
           "wellness-cgm-mcp reads profile.safety.medical_constraints to decide which time-in-range profile to surface — diabetic (70-180 ADA) vs non-DM metabolic-health (70-140 Levels-style).",
-      });
+      }, readPrivacyMode(params));
     },
   );
 

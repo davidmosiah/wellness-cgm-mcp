@@ -37,6 +37,9 @@ export interface DexcomClientOptions {
   timeoutMs?: number;
 }
 
+const READING_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+const TRENDS = new Set(["none", "doubleUp", "singleUp", "fortyFiveUp", "flat", "fortyFiveDown", "singleDown", "doubleDown", "notComputable", "rateOutOfRange", "unknown"]);
+
 export class DexcomClient {
   readonly env: DexcomEnv;
   readonly baseUrl: string;
@@ -139,9 +142,9 @@ export class DexcomClient {
       .map((rec) => ({
         timestamp: String(rec.systemTime ?? rec.displayTime ?? ""),
         mgdl: Number(rec.value ?? rec.mgdl ?? 0),
-        trend: typeof rec.trend === "string" ? rec.trend : undefined,
+        trend: typeof rec.trend === "string" && TRENDS.has(rec.trend) ? rec.trend : undefined,
       }))
-      .filter((r) => Number.isFinite(Date.parse(r.timestamp)) && Number.isFinite(r.mgdl) && r.mgdl > 0)
+      .filter((r) => READING_TIME.test(r.timestamp) && Number.isFinite(Date.parse(r.timestamp)) && Number.isFinite(r.mgdl) && r.mgdl > 0)
       .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
   }
 }

@@ -172,6 +172,20 @@ try {
   const ageMs = Date.now() - Date.parse(nowRes.latest.timestamp);
   assert.ok(ageMs >= -5000 && ageMs < 10 * 60 * 1000, `cgm_glucose_now latest should be recent (got age ${ageMs}ms)`);
 
+  for (const name of ["cgm_profile_get", "cgm_onboarding"]) {
+    const result = await client.callTool({ name, arguments: { privacy_mode: "summary" } });
+    for (const value of [JSON.parse(result.content[0].text), result.structuredContent]) {
+      assert.equal(value.ok, true);
+      assert.equal(value.privacy_mode, "summary");
+      for (const key of ["profile", "current_profile", "storage_path", "summary"]) assert.equal(Object.hasOwn(value, key), false);
+    }
+  }
+  const badStatus = spawnSync(process.execPath, ["dist/index.js", "status"], {
+    cwd, env: cleanEnv(home, { LIBRELINKUP_REGION: "private-fixture.invalid" }), encoding: "utf8"
+  });
+  assert.notEqual(badStatus.status, 0);
+  assert.doesNotMatch(badStatus.stdout + badStatus.stderr, /private-fixture/);
+
   const libreRedacted = JSON.parse(
     (await client.callTool({ name: "cgm_libre_login", arguments: { privacy_mode: "summary" } })).content[0].text,
   );
@@ -285,4 +299,28 @@ try {
     assert.doesNotMatch(error.message, /private-fixture/);
     return true;
   });
+}
+
+{
+  const fake = { token: "fixture", region: "eu", fetchImpl: async () => jsonRes({ data:
+    ["one", "two"].map(patientId => ({ patientId, glucoseMeasurement: {
+      Timestamp: "2026-07-16T12:00:00Z", ValueInMgPerDl: 105
+    }})) }) };
+  const unselected = await new LibreLinkUpClient(fake).getConnections();
+  assert.ok(unselected.every(entry => !entry.latest));
+  const selected = await new LibreLinkUpClient({ ...fake, patientId: "two" }).getConnections();
+  assert.equal(selected[0].latest, undefined);
+  assert.equal(selected[1].latest.mgdl, 105);
+  const invalid = new LibreLinkUpClient({ ...fake, fetchImpl: async () => jsonRes({ data: [
+    { patientId: "one", glucoseMeasurement: {Timestamp: "private-fixture", ValueInMgPerDl: 105} }
+  ] }) });
+  assert.equal((await invalid.getConnections())[0].latest, undefined);
+  const dex = new DexcomClient({accessToken: "fixture", fetchImpl: async () => jsonRes({ records: [
+    {systemTime: "2026-07-16T11:50:00Z", value: 102, trend: "private-fixture"},
+    {systemTime: "private-fixture", value: 103, trend: "flat"}
+  ] })});
+  const valid = await dex.getEgvs("2026-07-16T11:00:00Z", "2026-07-16T12:00:00Z");
+  assert.equal(valid.length, 1);
+  assert.equal(valid[0].trend, undefined);
+  assert.doesNotMatch(JSON.stringify(valid), /private-fixture/);
 }

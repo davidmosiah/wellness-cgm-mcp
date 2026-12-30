@@ -80,8 +80,7 @@ function mapTrend(raw: unknown): string | undefined {
 
 /**
  * LibreLink Up timestamps look like "10/27/2023 8:55:00 AM" (US locale,
- * sensor-local time, no timezone). Parse to an ISO-8601 string. Falls back to
- * the raw value if it can't be parsed so callers always see *something*.
+ * sensor-local time, no timezone). Parse to ISO-8601 and drop invalid values.
  */
 function parseLibreTimestamp(raw: unknown): string {
   if (typeof raw !== "string" || raw.length === 0) return "";
@@ -99,7 +98,7 @@ function parseLibreTimestamp(raw: unknown): string {
     );
     if (Number.isFinite(d.getTime())) return d.toISOString();
   }
-  return raw;
+  return "";
 }
 
 function toReading(item: Record<string, unknown>): GlucoseReading | null {
@@ -126,6 +125,8 @@ export class LibreLinkUpClient {
     this.password = opts.password ?? process.env.LIBRELINKUP_PASSWORD;
     const rawRegion = (opts.region ?? process.env.LIBRELINKUP_REGION ?? LIBRELINKUP_DEFAULT_REGION).trim().toLowerCase();
     this.region = rawRegion || LIBRELINKUP_DEFAULT_REGION;
+    // Status and diagnostics expose this shard name before the first request.
+    libreLinkUpBase(this.region);
     this.fixedPatientId = opts.patientId ?? process.env.LIBRELINKUP_PATIENT_ID;
     this.token = opts.token ?? process.env.LIBRELINKUP_TOKEN;
     this.accountId = opts.accountId ?? process.env.LIBRELINKUP_ACCOUNT_ID;
@@ -221,14 +222,17 @@ export class LibreLinkUpClient {
     });
     if (!res.ok) throw new Error(`LibreLink Up connections failed: HTTP ${res.status}`);
     const json = (await providerJson(res)) as { data?: Array<Record<string, unknown>> };
-    return (json.data ?? []).map((c) => {
+    const connections = json.data ?? [];
+    return connections.map((c) => {
+      const patientId = String(c.patientId ?? c.PatientId ?? "");
+      const selected = this.fixedPatientId ? this.fixedPatientId === patientId : connections.length === 1;
       const measurement = (c.glucoseMeasurement ?? c.GlucoseMeasurement) as Record<string, unknown> | undefined;
       return {
-        patientId: String(c.patientId ?? c.PatientId ?? ""),
+        patientId,
         firstName: c.firstName ? String(c.firstName) : undefined,
         lastName: c.lastName ? String(c.lastName) : undefined,
         sensor: c.sensor ? String((c.sensor as Record<string, unknown>).sn ?? "") || undefined : undefined,
-        latest: measurement ? toReading(measurement) ?? undefined : undefined,
+        latest: selected && measurement ? toReading(measurement) ?? undefined : undefined,
       };
     });
   }
