@@ -5,7 +5,9 @@ Local-first continuous glucose monitor MCP for AI agents. Two real backends: Dex
 Repository: https://github.com/davidmosiah/wellness-cgm-mcp
 NPM: https://www.npmjs.com/package/wellness-cgm-mcp
 Docs: https://wellness.delx.ai/connectors/cgm
-Primary command: npx -y wellness-cgm-mcp@0.7.0 doctor
+Package archive for 0.7.0 (Node 20+): https://github.com/davidmosiah/wellness-cgm-mcp/releases/download/v0.7.0/wellness-cgm-mcp-0.7.0.tgz
+In an empty directory, run npm install --ignore-scripts with the archive URL.
+Primary command after local installation: node ./node_modules/wellness-cgm-mcp/dist/index.js status
 MCP command: wellness-cgm-mcp
 
 Core tools:

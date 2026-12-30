@@ -3,7 +3,7 @@
 
 <h3 align="center">
   Local-first continuous glucose monitor MCP for AI agents.<br>
-  Dexcom Developer API + FreeStyle Libre (LibreLink Up). <strong>Levels-killer pattern, agent-first, $0.</strong>
+  Dexcom Developer API + FreeStyle Libre (LibreLink Up).
 </h3>
 
 <p align="center">
@@ -20,11 +20,20 @@
   <a href="https://github.com/davidmosiah/delx-wellness-openclaw"><img src="https://img.shields.io/badge/OPENCLAW-one--command_setup-FB923C?style=for-the-badge&labelColor=0F172A" alt="OpenClaw" /></a>
 </p>
 
-<p align="center">
-  <strong>🩸 Why this exists:</strong> Levels charges $199/mo to do exactly this — read your CGM, correlate with meals, flag spikes. <code>wellness-cgm-mcp</code> is the same game as a free local-first MCP. Stelo OTC + Dexcom developer API + your agent + <code>wellness-nourish</code> = the full metabolic loop.
-</p>
+## Install 0.7.0
 
-> ⚡ **One-command install** — pick your runtime:
+Use Node.js 20 or newer. Start in an empty directory. The [GitHub release](https://github.com/davidmosiah/wellness-cgm-mcp/releases/tag/v0.7.0) includes a package archive and `SHA256SUMS`. You can install the exact archive without relying on the npm `latest` tag.
+
+```bash
+npm install --ignore-scripts https://github.com/davidmosiah/wellness-cgm-mcp/releases/download/v0.7.0/wellness-cgm-mcp-0.7.0.tgz
+node ./node_modules/wellness-cgm-mcp/dist/index.js status
+```
+
+With no provider credentials, `status` should report mock mode. Synthetic readings are for trying the integration. Do not use this software for treatment decisions or urgent alerts.
+
+When using the archive, replace `npx -y wellness-cgm-mcp@0.7.0` in the examples with `node ./node_modules/wellness-cgm-mcp/dist/index.js`. For stdio clients, set the command to `node` and use the absolute path to that entry file as the only argument. The versioned npm examples require the same version to be available on npm.
+
+> **Optional agent profiles** can reference different connector versions. Check their pins before installing.
 > - [Delx Wellness for Hermes](https://github.com/davidmosiah/delx-wellness-hermes): `npx -y delx-wellness-hermes setup`
 > - [Delx Wellness for OpenClaw](https://github.com/davidmosiah/delx-wellness-openclaw): `npx -y delx-wellness-openclaw setup`
 

@@ -1,6 +1,11 @@
-## 0.7.0 — candidate (2026-11-02)
+# Changelog
 
-This is a release candidate, not evidence of an npm publication. Existing installations are not updated automatically.
+## 0.7.0 - 2026-12-30
+
+Use the GitHub release archive for this specific build. Existing installations are not updated automatically.
+
+- Require explicit patient selection when several active LibreLink Up profiles are available.
+- Limit summary output to validated fields. Keep private documents and file paths out of profile and onboarding summaries.
 
 ### Migration and security boundaries
 
@@ -17,18 +22,10 @@ This is a release candidate, not evidence of an npm publication. Existing instal
 - **Privacy & CLI:** Wire `privacy_mode` (`summary` redacts `patientId`, `firstName`, `lastName`, `sensor`) across read tools including `cgm_libre_login`; fix `status`, `doctor`, and `cgm_quickstart` to report `mode: "live"` for FreeStyle Libre; harden `exchange` token writes with symlink checks, atomic `0600` temp-file rename, and fixed shell export snippet; implement `WELLNESS_CGM_TRANSPORT=http`, `--help`, and `--version`.
 - **Registry & Docs:** Enrich `server.json` (`2025-12-11` schema) with `title`, `registryBaseUrl`, `runtimeHint`, and full optional `environmentVariables` (`isSecret` flags); fix README port (`3012`), tool count (`19`), missing `cgm_time_in_range` entry, `SECURITY.md`, `privacy-audit`, `llms.txt`, `AGENTS.md`, and broken Smithery docs link.
 
-## Unreleased
-
-### Security
-
-- Raised the exact `overrides` pins that blocked Dependabot security updates (`security_update_not_possible`) to the patched floors: `qs` 6.16.0, `hono` 4.13.7, `fast-uri` 3.1.8, `ip-address` 10.7.1; added `proxy-addr` 2.0.8 (GHSA-jqcg-44mw-7w3h).
-- Bumped `@modelcontextprotocol/sdk` to `^1.31.0` (resolves 1.32.1; GHSA-6qxp-vccf-f47h). `npm audit`: 11 -> 0.
-
 ## 0.6.4 - 2026-08-29
 
 Skill layer ships in-package (`skill/SKILL.md`). Agents can use MCP tools **or** `call <tool> --json` on the same binary; mutation gates stay identical.
 
-# Changelog
 
 ## 0.6.3
 

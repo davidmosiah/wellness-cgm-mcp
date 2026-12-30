@@ -7,7 +7,7 @@ description: >
 
 # Wellness CGM — skill or MCP
 
-Same binary either way. Do not duplicate the API client.
+Use the same binary for both interfaces. For the [release archive](https://github.com/davidmosiah/wellness-cgm-mcp/releases/tag/v0.7.0), follow the README install instructions and substitute `node ./node_modules/wellness-cgm-mcp/dist/index.js` for `npx -y wellness-cgm-mcp@0.7.0`. The npm pin requires that version to be live.
 
 ## Choose a surface
 
