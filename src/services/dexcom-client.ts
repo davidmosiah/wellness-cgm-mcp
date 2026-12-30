@@ -1,3 +1,4 @@
+import { fetchProvider, providerJson } from "./provider-response.js";
 /**
  * Dexcom Developer API client (sandbox + production).
  * Docs: https://developer.dexcom.com/docs/dexcomv2/overview
@@ -9,6 +10,7 @@
  * - Mock mode when no token is present
  */
 import {
+  DEFAULT_FETCH_TIMEOUT_MS,
   DEXCOM_OAUTH_AUTHORIZE,
   DEXCOM_OAUTH_TOKEN,
   DEXCOM_PRODUCTION_BASE,
@@ -32,6 +34,7 @@ export interface DexcomClientOptions {
   redirectUri?: string;
   fetchImpl?: typeof fetch;
   accessToken?: string;
+  timeoutMs?: number;
 }
 
 export class DexcomClient {
@@ -42,15 +45,23 @@ export class DexcomClient {
   readonly redirectUri?: string;
   readonly accessToken?: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(opts: DexcomClientOptions = {}) {
-    this.env = opts.env ?? (process.env.DEXCOM_ENV as DexcomEnv) ?? "sandbox";
+    const rawEnv = (opts.env ?? process.env.DEXCOM_ENV ?? "sandbox").trim().toLowerCase();
+    if (rawEnv && rawEnv !== "production" && rawEnv !== "sandbox") throw new Error("DEXCOM_ENV must be sandbox or production");
+    this.env = rawEnv === "production" ? "production" : "sandbox";
     this.baseUrl = this.env === "production" ? DEXCOM_PRODUCTION_BASE : DEXCOM_SANDBOX_BASE;
     this.clientId = opts.clientId ?? process.env.DEXCOM_CLIENT_ID;
     this.clientSecret = opts.clientSecret ?? process.env.DEXCOM_CLIENT_SECRET;
     this.redirectUri = opts.redirectUri ?? process.env.DEXCOM_REDIRECT_URI;
     this.accessToken = opts.accessToken ?? process.env.DEXCOM_ACCESS_TOKEN;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    const configuredTimeout = opts.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+    if (!Number.isSafeInteger(configuredTimeout) || configuredTimeout <= 0 || configuredTimeout > 2147483647) {
+      throw new Error("timeoutMs must be a positive finite number");
+    }
+    this.timeoutMs = configuredTimeout;
   }
 
   hasAuth(): boolean {
@@ -82,7 +93,7 @@ export class DexcomClient {
       grant_type: "authorization_code",
       redirect_uri: this.redirectUri,
     });
-    const res = await this.fetchImpl(`${this.baseUrl}${DEXCOM_OAUTH_TOKEN}`, {
+    const res = await fetchProvider(this.fetchImpl, `${this.baseUrl}${DEXCOM_OAUTH_TOKEN}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -90,14 +101,21 @@ export class DexcomClient {
         "User-Agent": USER_AGENT,
       },
       body: body.toString(),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) throw new Error(`Dexcom token exchange failed: HTTP ${res.status}`);
-    const json = (await res.json()) as Record<string, unknown>;
+    const json = (await providerJson(res)) as Record<string, unknown>;
+    const accessToken = typeof json.access_token === "string" ? json.access_token.trim() : "";
+    if (!accessToken || /\s/.test(accessToken)) {
+      throw new Error("Dexcom token exchange returned no access_token");
+    }
+    const expiresInSec = Number(json.expires_in);
+    const validExpiresSec = Number.isFinite(expiresInSec) && expiresInSec > 0 && expiresInSec <= 2147483647 ? expiresInSec : 0;
     return {
-      access_token: String(json.access_token ?? ""),
-      refresh_token: String(json.refresh_token ?? ""),
-      expires_at: new Date(Date.now() + Number(json.expires_in ?? 0) * 1000).toISOString(),
-      scope: String(json.scope ?? ""),
+      access_token: accessToken,
+      refresh_token: typeof json.refresh_token === "string" ? json.refresh_token : "",
+      expires_at: new Date(Date.now() + validExpiresSec * 1000).toISOString(),
+      scope: typeof json.scope === "string" ? json.scope : "",
     };
   }
 
@@ -105,23 +123,26 @@ export class DexcomClient {
     if (!this.accessToken) throw new Error("DEXCOM_ACCESS_TOKEN required");
     const range = normalizeDexcomUtcRange(startDate, endDate);
     const url = `${this.baseUrl}/v3/users/self/egvs?startDate=${encodeURIComponent(range.startDate)}&endDate=${encodeURIComponent(range.endDate)}`;
-    const res = await this.fetchImpl(url, {
+    const res = await fetchProvider(this.fetchImpl, url, {
       headers: {
         Authorization: `Bearer ${this.accessToken}`,
         "User-Agent": USER_AGENT,
         Accept: "application/json",
       },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) throw new Error(`Dexcom egvs failed: HTTP ${res.status}`);
-    const json = (await res.json()) as { records?: Array<Record<string, unknown>> };
+    const json = (await providerJson(res)) as { records?: Array<Record<string, unknown>> };
     const records = json.records ?? [];
+    // Dexcom v3 returns records newest-first; sort ascending to match LibreLink Up and mock mode.
     return records
       .map((rec) => ({
         timestamp: String(rec.systemTime ?? rec.displayTime ?? ""),
         mgdl: Number(rec.value ?? rec.mgdl ?? 0),
         trend: typeof rec.trend === "string" ? rec.trend : undefined,
       }))
-      .filter((r) => r.timestamp && Number.isFinite(r.mgdl) && r.mgdl > 0);
+      .filter((r) => Number.isFinite(Date.parse(r.timestamp)) && Number.isFinite(r.mgdl) && r.mgdl > 0)
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
   }
 }
 

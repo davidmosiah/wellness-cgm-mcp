@@ -10,20 +10,23 @@ export interface CgmPrivacyAudit {
 
 export function buildPrivacyAudit(): CgmPrivacyAudit {
   return {
-    local_storage: `~/${LOCAL_DIR_NAME}`,
+    local_storage:
+      `~/.wellness-cgm-mcp/tokens.json (Dexcom CLI 'exchange' output, mode 0600); ` +
+      `~/.delx-wellness/profile.json (shared non-secret wellness profile, mode 0600). ` +
+      `No glucose readings are cached to disk (legacy ~/${LOCAL_DIR_NAME} directory unused).`,
     outbound_destinations: [
       "sandbox-api.dexcom.com (Dexcom sandbox testing)",
       "api.dexcom.com (Dexcom production user data)",
       "api.libreview.io / api-<region>.libreview.io (FreeStyle Libre via LibreLink Up, when CGM_PROVIDER=libre)",
     ],
     what_is_logged: [
-      "Last fetched glucose readings cached locally to support offline replies and reduce API rate-limit pressure.",
-      "Token expiry timestamp (so the CLI knows when to refresh).",
+      "No glucose readings or credentials are written to logs or disk cache.",
+      "Dexcom CLI 'exchange' writes OAuth tokens and expiry timestamp to ~/.wellness-cgm-mcp/tokens.json (mode 0600) without printing tokens to stdout.",
     ],
     what_is_never_logged: [
-      "Dexcom OAuth client secret in plaintext logs.",
-      "Refresh tokens in tool output.",
-      "User identifiers — only 'self' scope is used.",
+      "Dexcom OAuth client secret, access tokens, or refresh tokens in stdout, stderr, or tool output.",
+      "LibreLink Up password or bearer auth token in stdout, stderr, tool output, or disk files.",
+      "Raw shared profile contents or local paths in profile-store error messages.",
     ],
     agent_rules: [
       "CGM data is medical-record sensitive. Treat it accordingly.",

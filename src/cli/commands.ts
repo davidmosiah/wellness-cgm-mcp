@@ -1,4 +1,5 @@
 import { NPM_PACKAGE_NAME, SERVER_VERSION } from "../constants.js";
+import { CgmSource } from "../services/cgm-source.js";
 import { DexcomClient } from "../services/dexcom-client.js";
 import { LibreLinkUpClient } from "../services/librelink-client.js";
 import { buildCapabilities } from "../services/capabilities.js";
@@ -68,16 +69,23 @@ export async function runCliCommand(args: string[]): Promise<number> {
 }
 
 function printStatus(): number {
+  const source = CgmSource.resolve();
+  const status = source.status();
   const c = new DexcomClient();
+  const libre = new LibreLinkUpClient();
   console.log(
     JSON.stringify(
       {
         name: NPM_PACKAGE_NAME,
         version: SERVER_VERSION,
+        provider: status.provider,
+        selected_by: status.selected_by,
+        mode: status.mode,
         env: c.env,
         client_id_configured: Boolean(c.clientId),
         access_token_configured: c.hasAuth(),
-        mode: c.hasAuth() ? "live" : "mock",
+        libre_region: libre.region,
+        libre_credentials_configured: libre.hasAuth(),
       },
       null,
       2,
@@ -88,19 +96,25 @@ function printStatus(): number {
 }
 
 function doctor(): number {
+  const source = CgmSource.resolve();
   const c = new DexcomClient();
   const libre = new LibreLinkUpClient();
-  const provider = (process.env.CGM_PROVIDER ?? "").trim().toLowerCase() || (libre.hasAuth() && !c.hasAuth() ? "libre (auto)" : "dexcom (default)");
+  const provider =
+    source.selectedBy === "env"
+      ? source.provider
+      : source.selectedBy === "auto"
+        ? `${source.provider} (auto)`
+        : `${source.provider} (default)`;
   const checks = [
     { name: "node", ok: true, detail: process.version },
     { name: "cgm_provider", ok: true, detail: provider },
     { name: "dexcom_env", ok: true, detail: c.env },
     { name: "client_id", ok: Boolean(c.clientId), detail: c.clientId ? "set" : "missing" },
-    { name: "redirect_uri", ok: Boolean(c.redirectUri), detail: c.redirectUri ?? "missing" },
+    { name: "redirect_uri", ok: Boolean(c.redirectUri), detail: c.redirectUri ? "set" : "missing" },
     {
       name: "access_token",
       ok: c.hasAuth(),
-      detail: c.hasAuth() ? "present" : "missing — running in mock mode",
+      detail: c.hasAuth() ? "present" : "missing — Dexcom inactive",
     },
     {
       name: "librelinkup_credentials",
@@ -109,7 +123,11 @@ function doctor(): number {
     },
   ];
   const recommendations: string[] = [];
-  if (!c.clientId || !c.redirectUri) {
+  if (source.provider === "libre" && source.hasAuth()) {
+    recommendations.push(
+      "Live mode active via FreeStyle Libre (LibreLink Up). Run `wellness-cgm libre-login` to verify sensors or call cgm_glucose_now over MCP.",
+    );
+  } else if (!c.clientId || !c.redirectUri) {
     recommendations.push(
       "Sign up at https://developer.dexcom.com (sandbox is free).",
       "Create an app, register a redirect URI (suggestion: http://localhost:3012/callback).",
@@ -120,20 +138,20 @@ function doctor(): number {
       "Run `wellness-cgm authorize` to get the OAuth URL.",
       "Open it, grant access, copy the ?code=<auth_code> from the redirect URL.",
       "Run `wellness-cgm exchange <auth_code>` to swap for an access_token + refresh_token.",
-      "Set DEXCOM_ACCESS_TOKEN to the access_token. Mock mode flips to live automatically.",
+      "Set DEXCOM_ACCESS_TOKEN from ~/.wellness-cgm-mcp/tokens.json. Mock mode flips to live automatically.",
     );
   } else {
     recommendations.push(
-      "Live mode active. Try `wellness-cgm-mcp` over MCP and call cgm_glucose_now or cgm_daily_summary.",
+      "Live mode active via Dexcom. Try `wellness-cgm-mcp` over MCP and call cgm_glucose_now or cgm_daily_summary.",
     );
   }
   if (!libre.hasAuth()) {
     recommendations.push(
       "Using a FreeStyle Libre (the OTC sensor)? Set LIBRELINKUP_EMAIL / LIBRELINKUP_PASSWORD, then run `wellness-cgm libre-login` and set CGM_PROVIDER=libre.",
     );
-  } else {
+  } else if (source.provider !== "libre") {
     recommendations.push(
-      "FreeStyle Libre configured. Run `wellness-cgm libre-login` to verify and list your sensor, then set CGM_PROVIDER=libre.",
+      "FreeStyle Libre credentials detected. Set CGM_PROVIDER=libre (or unset DEXCOM_ACCESS_TOKEN) to route reads through LibreLink Up.",
     );
   }
   console.log(
@@ -142,7 +160,8 @@ function doctor(): number {
         ok: true,
         package: NPM_PACKAGE_NAME,
         version: SERVER_VERSION,
-        mode: c.hasAuth() ? "live" : "mock",
+        provider: source.provider,
+        mode: source.mode(),
         checks,
         recommendations,
         privacy: buildPrivacyAudit(),
@@ -287,24 +306,44 @@ async function libreLogin(): Promise<number> {
   }
 }
 
+async function assertNotSymlink(targetPath: string, label: string): Promise<void> {
+  const { promises: fs } = await import("node:fs");
+  try {
+    const stat = await fs.lstat(targetPath);
+    if (stat.isFile() && stat.nlink !== 1) throw new Error("Refusing to replace hard-linked credential data.");
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Refusing to write Dexcom tokens through a symbolic link (${label}).`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+}
+
 async function exchange(args: string[]): Promise<number> {
   const code = args[0];
   if (!code) {
     console.error("usage: wellness-cgm exchange <auth_code>");
     return 1;
   }
+  const { homedir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { promises: fs } = await import("node:fs");
+  const { randomUUID } = await import("node:crypto");
+  const tokenDir = join(homedir(), ".wellness-cgm-mcp");
+  const tokenPath = join(tokenDir, "tokens.json");
+  // Fail closed on symlinks before making network requests or writing secrets.
+  await assertNotSymlink(tokenDir, "token directory");
+  await assertNotSymlink(tokenPath, "token file");
+
   const c = new DexcomClient();
   const tokens = await c.exchangeAuthCode(code);
   // Never print access/refresh tokens to stdout (shell history, agent logs, demos).
-  // Persist to a local 0o600 token file and instruct env export without echoing secrets.
-  const { homedir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { mkdirSync, writeFileSync } = await import("node:fs");
-  const tokenDir = join(homedir(), ".wellness-cgm-mcp");
-  const tokenPath = join(tokenDir, "tokens.json");
-  mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
-  writeFileSync(
-    tokenPath,
+  // Persist atomically to a local 0o600 token file and instruct env export without echoing secrets.
+  await fs.mkdir(tokenDir, { recursive: true, mode: 0o700 });
+  await assertNotSymlink(tokenDir, "token directory");
+  await fs.chmod(tokenDir, 0o700);
+  const payload =
     JSON.stringify(
       {
         access_token: tokens.access_token,
@@ -315,24 +354,42 @@ async function exchange(args: string[]): Promise<number> {
       },
       null,
       2,
-    ),
-    { mode: 0o600 },
-  );
+    ) + "\n";
+  const tmpPath = `${tokenPath}.tmp.${randomUUID()}`;
+  let created = false;
+  try {
+    const handle = await fs.open(tmpPath, "wx", 0o600);
+    created = true;
+    try {
+      await handle.writeFile(payload, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await assertNotSymlink(tokenDir, "token directory");
+    await assertNotSymlink(tokenPath, "token file");
+    await fs.rename(tmpPath, tokenPath);
+  } finally {
+    if (created) {
+      await fs.unlink(tmpPath).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT") throw err;
+      });
+    }
+  }
   console.log(
     JSON.stringify(
       {
         ok: true,
         env: c.env,
-        token_path: tokenPath,
+        token_path: "~/.wellness-cgm-mcp/tokens.json",
         access_token_saved: true,
         refresh_token_saved: Boolean(tokens.refresh_token),
         expires_at: tokens.expires_at,
-        scope: tokens.scope,
         next: [
-          `Tokens written to ${tokenPath} (mode 0600). Do not commit this file.`,
+          `Tokens written to ~/.wellness-cgm-mcp/tokens.json (mode 0600). Do not commit this file.`,
           "Export for the MCP process without pasting into chat:",
-          `  export DEXCOM_ACCESS_TOKEN="$(node -pe \\"require('${tokenPath}').access_token\\")"`,
-          `  export DEXCOM_REFRESH_TOKEN="$(node -pe \\"require('${tokenPath}').refresh_token\\")"`,
+          `  export DEXCOM_ACCESS_TOKEN="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.HOME + "/.wellness-cgm-mcp/tokens.json", "utf8")).access_token')"`,
+          `  export DEXCOM_REFRESH_TOKEN="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.HOME + "/.wellness-cgm-mcp/tokens.json", "utf8")).refresh_token')"`,
         ],
       },
       null,

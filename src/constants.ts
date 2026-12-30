@@ -6,6 +6,7 @@ export const USER_AGENT = `${NPM_PACKAGE_NAME}/${SERVER_VERSION} (https://wellne
 
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 3012;
+export const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 export const LOCAL_DIR_NAME = ".wellness-cgm";
 
 export const DEXCOM_SANDBOX_BASE = "https://sandbox-api.dexcom.com";
@@ -38,11 +39,19 @@ export const LIBRELINKUP_VERSION = "4.12.0";
  * for (see `LoadedReadings.covered_hours`).
  */
 export const LIBRELINKUP_MAX_WINDOW_HOURS = 12;
+/** Allowed LibreLink Up regional shard codes (blocks host/URL injection in region env or login redirect). */
+export const LIBRELINKUP_REGION_RE = /^[a-z][a-z0-9]{1,7}$/;
 /** Build the regional LibreLink Up API base for a given region code. */
 export function libreLinkUpBase(region: string = LIBRELINKUP_DEFAULT_REGION): string {
   const r = region.trim().toLowerCase();
   // The EU/global shard has no region prefix; every other shard is api-<region>.
-  return r === "eu" || r === "" ? "https://api.libreview.io" : `https://api-${r}.libreview.io`;
+  if (r === "eu" || r === "") return "https://api.libreview.io";
+  if (!LIBRELINKUP_REGION_RE.test(r)) {
+    throw new Error(
+      "Invalid LibreLink Up region; expected a short alphanumeric shard code such as 'eu', 'us', 'de', 'fr', 'au', or 'jp'.",
+    );
+  }
+  return `https://api-${r}.libreview.io`;
 }
 
 /** Time-in-range thresholds (mg/dL). ADA standard for adults with diabetes (also useful for non-DM users). */

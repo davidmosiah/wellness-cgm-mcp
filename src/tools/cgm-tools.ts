@@ -60,6 +60,14 @@ function decorateReadToolConfig(
   };
 }
 
+function readPrivacyMode(params: unknown): string | undefined {
+  if (params && typeof params === "object" && "privacy_mode" in params) {
+    const value = (params as Record<string, unknown>).privacy_mode;
+    return typeof value === "string" ? value : undefined;
+  }
+  return undefined;
+}
+
 /** Light redaction for privacy_mode=summary (omit patient/device identifiers). */
 function applyPrivacyMode(payload: Record<string, unknown>, privacy_mode?: string): Record<string, unknown> {
   const mode = privacy_mode ?? "structured";
@@ -78,6 +86,7 @@ function applyPrivacyMode(payload: Record<string, unknown>, privacy_mode?: strin
       delete copy.patientId;
       delete copy.firstName;
       delete copy.lastName;
+      delete copy.sensor;
       return copy;
     });
   }
@@ -159,17 +168,21 @@ export function registerCgmTools(server: McpServer): void {
         "Reports the active CGM provider (dexcom | libre), why it was selected, whether credentials are present, and whether the connector will return mock vs live data. For Dexcom it includes the env (sandbox/production); for FreeStyle Libre it includes the LibreLink Up region.",
       inputSchema: {},
     },
-    async () => {
+    async (params) => {
+      const privacy_mode = readPrivacyMode(params);
       const source = CgmSource.resolve();
       const status = source.status();
       // Backward-compatible Dexcom fields (kept for callers that read them directly).
       const dexcom = new DexcomClient();
-      return jsonResponse({
-        ...status,
-        env: dexcom.env,
-        client_id_configured: Boolean(dexcom.clientId),
-        access_token_configured: dexcom.hasAuth(),
-      });
+      return jsonResponse(
+        {
+          ...status,
+          env: dexcom.env,
+          client_id_configured: Boolean(dexcom.clientId),
+          access_token_configured: dexcom.hasAuth(),
+        },
+        privacy_mode,
+      );
     },
   );
 
@@ -177,7 +190,8 @@ export function registerCgmTools(server: McpServer): void {
     "cgm_privacy_audit",
     {
       title: "CGM privacy audit",
-      description: "Returns what wellness-cgm-mcp stores locally, what is sent to Dexcom, what is never logged, and agent rules.",
+      description:
+        "Returns what wellness-cgm-mcp stores locally, what is sent to Dexcom or FreeStyle Libre (LibreLink Up), what is never logged, and agent rules.",
       inputSchema: {},
     },
     async () => jsonResponse(buildPrivacyAudit()),
@@ -193,8 +207,8 @@ export function registerCgmTools(server: McpServer): void {
     async () =>
       jsonResponse({
         metrics: [
-          { id: "mgdl", unit: "mg/dL", source: "Dexcom EGV (5-minute interval)" },
-          { id: "trend", unit: "arrow", source: "Dexcom" },
+          { id: "mgdl", unit: "mg/dL", source: "Dexcom EGV or FreeStyle Libre (LibreLink Up) (5-minute interval)" },
+          { id: "trend", unit: "arrow", source: "Dexcom or FreeStyle Libre (LibreLink Up)" },
           { id: "tir_diabetic", unit: "%", source: "computed from EGVs (70-180 ADA)" },
           { id: "tir_metabolic_health", unit: "%", source: "computed from EGVs (70-140 Levels-style)" },
           { id: "gmi", unit: "% A1C estimate", source: "Bergenstal 2018: 3.31 + 0.02392 × mean(mg/dL)" },
@@ -223,13 +237,15 @@ export function registerCgmTools(server: McpServer): void {
       inputSchema: {},
     },
     async (params) => {
-      const privacy_mode = (params as { privacy_mode?: string }).privacy_mode;
+      const privacy_mode = readPrivacyMode(params);
       const source = CgmSource.resolve();
       const { readings, mock } = await loadReadings(source, 1);
       if (readings.length === 0) {
         return jsonResponse({ ok: false, error: "no_readings", provider: source.provider, mock }, privacy_mode);
       }
-      const latest = readings[readings.length - 1];
+      const latest = readings.reduce((best, r) =>
+        new Date(r.timestamp).getTime() >= new Date(best.timestamp).getTime() ? r : best,
+      );
       return jsonResponse({ ok: true, provider: source.provider, mock, latest }, privacy_mode);
     },
   );
@@ -244,20 +260,25 @@ export function registerCgmTools(server: McpServer): void {
         hours: z.number().int().min(1).max(72).optional(),
       },
     },
-    async ({ hours }) => {
+    async (params) => {
+      const { hours } = params;
+      const privacy_mode = readPrivacyMode(params);
       const source = CgmSource.resolve();
       const window = hours ?? 24;
       const loaded = await loadReadings(source, window);
-      return jsonResponse({
-        ok: true,
-        provider: source.provider,
-        mock: loaded.mock,
-        hours: window,
-        ...coverageFields(loaded),
-        count: loaded.readings.length,
-        notes: coverageNotes(loaded),
-        readings: loaded.readings,
-      });
+      return jsonResponse(
+        {
+          ok: true,
+          provider: source.provider,
+          mock: loaded.mock,
+          hours: window,
+          ...coverageFields(loaded),
+          count: loaded.readings.length,
+          notes: coverageNotes(loaded),
+          readings: loaded.readings,
+        },
+        privacy_mode,
+      );
     },
   );
 
@@ -295,15 +316,17 @@ export function registerCgmTools(server: McpServer): void {
           .describe('Output shape. "structured" (default) returns the full event array. "summary" omits the per-event array, keeping totals + summary + recommendations.'),
       },
     },
-    async ({ from, to, threshold_mg_dl, severe_threshold_mg_dl, min_duration_minutes, response_format }) => {
+    async (params) => {
+      const { from, to, threshold_mg_dl, severe_threshold_mg_dl, min_duration_minutes, response_format } = params;
+      const privacy_mode = readPrivacyMode(params);
       const source = CgmSource.resolve();
       const startMs = new Date(from).getTime();
       const endMs = new Date(to).getTime();
       if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
-        return jsonResponse({ ok: false, error: "invalid_window", message: "from / to must be ISO-8601 timestamps" });
+        return jsonResponse({ ok: false, error: "invalid_window", message: "from / to must be ISO-8601 timestamps" }, privacy_mode);
       }
       if (endMs <= startMs) {
-        return jsonResponse({ ok: false, error: "invalid_window", message: "to must be after from" });
+        return jsonResponse({ ok: false, error: "invalid_window", message: "to must be after from" }, privacy_mode);
       }
       const loaded = await source.loadReadingsWindow(startMs, endMs);
       const { readings, mock } = loaded;
@@ -333,9 +356,9 @@ export function registerCgmTools(server: McpServer): void {
         if (response_format === "summary") {
           delete (payload as Record<string, unknown>).events;
         }
-        return jsonResponse(payload);
+        return jsonResponse(payload, privacy_mode);
       } catch (err) {
-        return jsonResponse({ ok: false, error: "invalid_window", message: (err as Error).message });
+        return jsonResponse({ ok: false, error: "invalid_window", message: (err as Error).message }, privacy_mode);
       }
     },
   );
@@ -350,20 +373,25 @@ export function registerCgmTools(server: McpServer): void {
         hours: z.number().int().min(1).max(72).optional().describe("Window size; default 24."),
       },
     },
-    async ({ hours }) => {
+    async (params) => {
+      const { hours } = params;
+      const privacy_mode = readPrivacyMode(params);
       const source = CgmSource.resolve();
       const window = hours ?? 24;
       const loaded = await loadReadings(source, window);
       const summary = summarize(loaded.readings);
-      return jsonResponse({
-        ok: true,
-        provider: source.provider,
-        mock: loaded.mock,
-        window_hours: window,
-        ...coverageFields(loaded),
-        notes: coverageNotes(loaded),
-        summary,
-      });
+      return jsonResponse(
+        {
+          ok: true,
+          provider: source.provider,
+          mock: loaded.mock,
+          window_hours: window,
+          ...coverageFields(loaded),
+          notes: coverageNotes(loaded),
+          summary,
+        },
+        privacy_mode,
+      );
     },
   );
 
@@ -421,7 +449,9 @@ export function registerCgmTools(server: McpServer): void {
           .describe("Explicit recurring hour-of-day end (0-24, UTC). May be < start_hour to wrap midnight (e.g. 22→6)."),
       },
     },
-    async ({ start_time, end_time, target_low, target_high, hours, time_window, start_hour, end_hour }) => {
+    async (params) => {
+      const { start_time, end_time, target_low, target_high, hours, time_window, start_hour, end_hour } = params;
+      const privacy_mode = readPrivacyMode(params);
       const source = CgmSource.resolve();
       const loadHours = hours ?? 24;
       const loaded = await loadReadings(source, loadHours);
@@ -448,20 +478,23 @@ export function registerCgmTools(server: McpServer): void {
             `Small sample (${tir.readings_in_window} readings). TIR may not be statistically meaningful below ~12 EGVs.`,
           );
         }
-        return jsonResponse({
-          ok: true,
-          provider: source.provider,
-          mock,
-          loaded_window_hours: loadHours,
-          ...coverageFields(loaded),
-          requested_window: { start_time, end_time },
-          requested_time_window: time_window ?? (start_hour !== undefined && end_hour !== undefined ? "custom" : "all"),
-          target_range: { low: target_low ?? 70, high: target_high ?? 180 },
-          tir,
-          notes,
-        });
+        return jsonResponse(
+          {
+            ok: true,
+            provider: source.provider,
+            mock,
+            loaded_window_hours: loadHours,
+            ...coverageFields(loaded),
+            requested_window: { start_time, end_time },
+            requested_time_window: time_window ?? (start_hour !== undefined && end_hour !== undefined ? "custom" : "all"),
+            target_range: { low: target_low ?? 70, high: target_high ?? 180 },
+            tir,
+            notes,
+          },
+          privacy_mode,
+        );
       } catch (err) {
-        return jsonResponse({ ok: false, error: "invalid_window", message: (err as Error).message });
+        return jsonResponse({ ok: false, error: "invalid_window", message: (err as Error).message }, privacy_mode);
       }
     },
   );
@@ -477,15 +510,26 @@ export function registerCgmTools(server: McpServer): void {
         window_hours: z.number().int().min(2).max(6).optional().describe("Hours of CGM data to load before+after; default 4."),
       },
     },
-    async ({ meal_time, window_hours }) => {
+    async (params) => {
+      const { meal_time, window_hours } = params;
+      const privacy_mode = readPrivacyMode(params);
+      if (Number.isNaN(new Date(meal_time).getTime())) {
+        return jsonResponse(
+          { ok: false, error: "invalid_meal_time", message: "meal_time must be a valid ISO-8601 timestamp" },
+          privacy_mode,
+        );
+      }
       const source = CgmSource.resolve();
       const total = window_hours ?? 4;
       const { readings, mock } = await loadReadings(source, total);
       const response = mealResponse(readings, meal_time);
       if (!response) {
-        return jsonResponse({ ok: false, error: "insufficient_readings", provider: source.provider, mock, meal_time });
+        return jsonResponse(
+          { ok: false, error: "insufficient_readings", provider: source.provider, mock, meal_time },
+          privacy_mode,
+        );
       }
-      return jsonResponse({ ok: true, provider: source.provider, mock, response });
+      return jsonResponse({ ok: true, provider: source.provider, mock, response }, privacy_mode);
     },
   );
 
@@ -536,7 +580,7 @@ export function registerCgmTools(server: McpServer): void {
     {
       title: "CGM quickstart",
       description:
-        "Returns a personalized 3-step walkthrough for getting wellness-cgm-mcp from mock mode → live mode (Dexcom). Call this first when the user asks 'how do I connect my CGM?'",
+        "Returns a personalized 3-step walkthrough for getting wellness-cgm-mcp from mock mode → live mode (Dexcom or FreeStyle Libre via LibreLink Up). Call this first when the user asks 'how do I connect my CGM?'",
       inputSchema: {
         client: z
           .enum(["claude", "codex", "cursor", "windsurf", "hermes", "openclaw", "generic"])
@@ -544,36 +588,47 @@ export function registerCgmTools(server: McpServer): void {
       },
     },
     async ({ client }) => {
+      const source = CgmSource.resolve();
       const c = new DexcomClient();
       const hasClientId = Boolean(c.clientId);
-      const hasToken = c.hasAuth();
+      const isLive = source.hasAuth();
+      const isLibre = source.provider === "libre";
       return jsonResponse({
         ok: true,
         client: client ?? "generic",
-        current_mode: hasToken ? "live" : "mock",
+        provider: source.provider,
+        current_mode: isLive ? "live" : "mock",
         env: c.env,
         steps: [
           {
             step: 1,
-            title: hasClientId ? "(done) Dexcom Developer credentials configured" : "Sign up at https://developer.dexcom.com",
-            action: hasClientId
-              ? "DEXCOM_CLIENT_ID and DEXCOM_REDIRECT_URI are set."
-              : "Create a free account → create an app → register a redirect URI (use http://localhost:3012/callback for local dev). Then set DEXCOM_CLIENT_ID, DEXCOM_CLIENT_SECRET, DEXCOM_REDIRECT_URI in your env.",
-            done: hasClientId,
+            title: isLibre
+              ? "(done) FreeStyle Libre (LibreLink Up) selected"
+              : hasClientId
+                ? "(done) Dexcom Developer credentials configured"
+                : "Sign up at https://developer.dexcom.com (or configure FreeStyle Libre)",
+            action: isLibre
+              ? "LIBRELINKUP_EMAIL and LIBRELINKUP_PASSWORD (or LIBRELINKUP_TOKEN) are used for LibreLink Up reads."
+              : hasClientId
+                ? "DEXCOM_CLIENT_ID and DEXCOM_REDIRECT_URI are set."
+                : "Dexcom: create a free account → create an app → register a redirect URI (http://localhost:3012/callback) and set DEXCOM_CLIENT_ID, DEXCOM_CLIENT_SECRET, DEXCOM_REDIRECT_URI. FreeStyle Libre OTC: set LIBRELINKUP_EMAIL and LIBRELINKUP_PASSWORD instead.",
+            done: isLibre ? isLive : hasClientId,
           },
           {
             step: 2,
-            title: hasToken ? "(done) Access token already set — live mode is on" : "Run the OAuth dance",
-            action: hasToken
-              ? "DEXCOM_ACCESS_TOKEN is configured. All glucose tools return live data."
-              : "Call cgm_authorize_url to get the OAuth URL. Open it, grant access, copy the ?code=<auth_code> from the redirect. Then run `wellness-cgm exchange <auth_code>` to swap for tokens. Set DEXCOM_ACCESS_TOKEN to the access_token printed.",
-            done: hasToken,
+            title: isLive
+              ? `(done) ${isLibre ? "LibreLink Up" : "Dexcom"} credentials configured — live mode is on`
+              : "Authorize Dexcom (or verify LibreLink Up login)",
+            action: isLive
+              ? `${isLibre ? "LibreLink Up" : "DEXCOM_ACCESS_TOKEN"} is configured. All glucose tools return live data.`
+              : "Dexcom: call cgm_authorize_url, grant access, then run `wellness-cgm exchange <auth_code>` (saves tokens to ~/.wellness-cgm-mcp/tokens.json, mode 0600) and export DEXCOM_ACCESS_TOKEN. Libre: run `wellness-cgm libre-login`.",
+            done: isLive,
           },
           {
             step: 3,
             title: "Verify with the agent",
             action: "Call cgm_glucose_now or cgm_daily_summary. Without a real token, every tool clearly returns mock=true so you can prototype.",
-            example: "cgm_glucose_now() → { ok: true, mock: " + (hasToken ? "false" : "true") + ", latest: { mgdl: ..., timestamp: ... } }",
+            example: "cgm_glucose_now() → { ok: true, mock: " + (isLive ? "false" : "true") + ", latest: { mgdl: ..., timestamp: ... } }",
             done: false,
           },
         ],
@@ -622,6 +677,12 @@ export function registerCgmTools(server: McpServer): void {
           .boolean()
           .optional()
           .describe("Must be true. Pass only after the user explicitly asked to save/update profile data."),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
       },
     },
     async ({ patch, explicit_user_intent }) => {
@@ -721,26 +782,30 @@ export function registerCgmTools(server: McpServer): void {
         "Reports FreeStyle Libre (LibreLink Up) configuration: region, whether LIBRELINKUP_EMAIL/PASSWORD (or a token) are set, whether a patient id is pinned, and whether reads will be live or mock. Use this to confirm the Libre path is wired before calling glucose tools with CGM_PROVIDER=libre.",
       inputSchema: {},
     },
-    async () => {
+    async (params) => {
+      const privacy_mode = readPrivacyMode(params);
       const c = new LibreLinkUpClient();
       const live = c.hasAuth();
-      return jsonResponse({
-        ok: true,
-        provider: "libre",
-        region: c.region,
-        credentials_configured: live,
-        patient_id_pinned: Boolean(c.fixedPatientId),
-        mode: live ? "live" : "mock",
-        env_vars: ["LIBRELINKUP_EMAIL", "LIBRELINKUP_PASSWORD", "LIBRELINKUP_REGION", "LIBRELINKUP_PATIENT_ID"],
-        notes: live
-          ? [
-              "Credentials present. Call cgm_libre_login to verify them and list your connected sensor, then set CGM_PROVIDER=libre (or unset DEXCOM_ACCESS_TOKEN) to route glucose tools through Libre.",
-            ]
-          : [
-              "Mock mode — set LIBRELINKUP_EMAIL and LIBRELINKUP_PASSWORD (the same login you use in the LibreLinkUp app) to enable live FreeStyle Libre reads.",
-              "Default region is 'eu' (api.libreview.io). Set LIBRELINKUP_REGION (e.g. 'us', 'de', 'fr', 'au', 'jp') if your account lives on another shard — login also auto-follows a regional redirect.",
-            ],
-      });
+      return jsonResponse(
+        {
+          ok: true,
+          provider: "libre",
+          region: c.region,
+          credentials_configured: live,
+          patient_id_pinned: Boolean(c.fixedPatientId),
+          mode: live ? "live" : "mock",
+          env_vars: ["LIBRELINKUP_EMAIL", "LIBRELINKUP_PASSWORD", "LIBRELINKUP_REGION", "LIBRELINKUP_PATIENT_ID"],
+          notes: live
+            ? [
+                "Credentials present. Call cgm_libre_login to verify them and list your connected sensor, then set CGM_PROVIDER=libre (or unset DEXCOM_ACCESS_TOKEN) to route glucose tools through Libre.",
+              ]
+            : [
+                "Mock mode — set LIBRELINKUP_EMAIL and LIBRELINKUP_PASSWORD (the same login you use in the LibreLinkUp app) to enable live FreeStyle Libre reads.",
+                "Default region is 'eu' (api.libreview.io). Set LIBRELINKUP_REGION (e.g. 'us', 'de', 'fr', 'au', 'jp') if your account lives on another shard — login also auto-follows a regional redirect.",
+              ],
+        },
+        privacy_mode,
+      );
     },
   );
 
@@ -752,56 +817,66 @@ export function registerCgmTools(server: McpServer): void {
         "Authenticate against LibreLink Up using LIBRELINKUP_EMAIL / LIBRELINKUP_PASSWORD and list the sensors (connections) this account follows. Confirms the FreeStyle Libre path works end-to-end before reading glucose. Never returns the auth token. When credentials are missing it returns mock=true with a synthetic connection so the surface can be demoed without an Abbott account.",
       inputSchema: {},
     },
-    async () => {
+    async (params) => {
+      const privacy_mode = readPrivacyMode(params);
       const c = new LibreLinkUpClient();
       if (!c.hasAuth()) {
         const sample = mockReadings(1);
-        return jsonResponse({
-          ok: true,
-          provider: "libre",
-          mock: true,
-          region: c.region,
-          connections: [
-            {
-              patientId: "mock-patient",
-              firstName: "Mock",
-              lastName: "Sensor",
-              latest: sample[sample.length - 1],
-            },
-          ],
-          notes: [
-            "Mock mode — set LIBRELINKUP_EMAIL and LIBRELINKUP_PASSWORD to log in for real.",
-            "In live mode this lists the patientId(s) you follow; pin one with LIBRELINKUP_PATIENT_ID if you follow more than one.",
-          ],
-        });
+        return jsonResponse(
+          {
+            ok: true,
+            provider: "libre",
+            mock: true,
+            region: c.region,
+            connections: [
+              {
+                patientId: "mock-patient",
+                firstName: "Mock",
+                lastName: "Sensor",
+                latest: sample[sample.length - 1],
+              },
+            ],
+            notes: [
+              "Mock mode — set LIBRELINKUP_EMAIL and LIBRELINKUP_PASSWORD to log in for real.",
+              "In live mode this lists the patientId(s) you follow; pin one with LIBRELINKUP_PATIENT_ID if you follow more than one.",
+            ],
+          },
+          privacy_mode,
+        );
       }
       try {
         const auth = await c.login();
         const connections = await c.getConnections();
-        return jsonResponse({
-          ok: true,
-          provider: "libre",
-          mock: false,
-          region: c.region,
-          logged_in: true,
-          account_id_present: Boolean(auth.accountId),
-          connection_count: connections.length,
-          connections,
-          notes:
-            connections.length === 0
-              ? ["Logged in, but no connections found. In the LibreLinkUp app, accept the sharing invite from your LibreLink app."]
-              : [
-                  `Found ${connections.length} connection(s). Set CGM_PROVIDER=libre (or unset DEXCOM_ACCESS_TOKEN) so glucose tools read from Libre.`,
-                ],
-        });
+        return jsonResponse(
+          {
+            ok: true,
+            provider: "libre",
+            mock: false,
+            region: c.region,
+            logged_in: true,
+            account_id_present: Boolean(auth.accountId),
+            connection_count: connections.length,
+            connections,
+            notes:
+              connections.length === 0
+                ? ["Logged in, but no connections found. In the LibreLinkUp app, accept the sharing invite from your LibreLink app."]
+                : [
+                    `Found ${connections.length} connection(s). Set CGM_PROVIDER=libre (or unset DEXCOM_ACCESS_TOKEN) so glucose tools read from Libre.`,
+                  ],
+          },
+          privacy_mode,
+        );
       } catch (err) {
-        return jsonResponse({
-          ok: false,
-          provider: "libre",
-          error: "libre_login_failed",
-          message: (err as Error).message,
-          hint: "Check LIBRELINKUP_EMAIL / LIBRELINKUP_PASSWORD and LIBRELINKUP_REGION. The credentials are the same as the LibreLinkUp (follower) app.",
-        });
+        return jsonResponse(
+          {
+            ok: false,
+            provider: "libre",
+            error: "libre_login_failed",
+            message: (err as Error).message,
+            hint: "Check LIBRELINKUP_EMAIL / LIBRELINKUP_PASSWORD and LIBRELINKUP_REGION. The credentials are the same as the LibreLinkUp (follower) app.",
+          },
+          privacy_mode,
+        );
       }
     },
   );

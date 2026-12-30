@@ -1,21 +1,92 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.davidmosiah/wellness-cgm-mcp",
+  "title": "Wellness CGM MCP",
   "description": "Local-first CGM MCP for AI agents: Dexcom Developer API + FreeStyle Libre via LibreLink Up.",
   "repository": {
     "url": "https://github.com/davidmosiah/wellness-cgm-mcp",
     "source": "github"
   },
   "version": "0.7.0",
+  "websiteUrl": "https://wellness.delx.ai/connectors/cgm",
   "packages": [
     {
       "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "wellness-cgm-mcp",
       "version": "0.7.0",
+      "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "environmentVariables": [
+        {
+          "name": "CGM_PROVIDER",
+          "description": "Active CGM backend ('dexcom' or 'libre'). Auto-detects 'libre' when only LIBRELINKUP_* credentials are set.",
+          "isRequired": false,
+          "isSecret": false,
+          "choices": ["dexcom", "libre"],
+          "default": "dexcom"
+        },
+        {
+          "name": "DEXCOM_ENV",
+          "description": "Dexcom Developer API environment ('sandbox' or 'production').",
+          "isRequired": false,
+          "isSecret": false,
+          "choices": ["sandbox", "production"],
+          "default": "sandbox"
+        },
+        {
+          "name": "DEXCOM_CLIENT_ID",
+          "description": "Dexcom Developer OAuth client ID from developer.dexcom.com.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "DEXCOM_CLIENT_SECRET",
+          "description": "Dexcom Developer OAuth client secret (used by the CLI 'exchange' command).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "DEXCOM_REDIRECT_URI",
+          "description": "Registered Dexcom OAuth redirect URI.",
+          "isRequired": false,
+          "isSecret": false,
+          "placeholder": "http://localhost:3012/callback"
+        },
+        {
+          "name": "DEXCOM_ACCESS_TOKEN",
+          "description": "Dexcom OAuth access token for live reads (omit to run in synthetic mock mode).",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "LIBRELINKUP_EMAIL",
+          "description": "LibreLinkUp follower account email for live FreeStyle Libre reads.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "LIBRELINKUP_PASSWORD",
+          "description": "LibreLinkUp follower account password for live FreeStyle Libre reads.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "LIBRELINKUP_REGION",
+          "description": "LibreLinkUp regional shard code (e.g. 'eu', 'us', 'de', 'fr', 'au', 'jp').",
+          "isRequired": false,
+          "isSecret": false,
+          "default": "eu"
+        },
+        {
+          "name": "LIBRELINKUP_PATIENT_ID",
+          "description": "Optional LibreLinkUp patientId to pin a specific sensor when following multiple sensors.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
     }
-  ],
-  "websiteUrl": "https://wellness.delx.ai/connectors/cgm"
+  ]
 }

@@ -17,6 +17,7 @@ Core tools:
 - cgm_glucose_now — most recent reading + trend (Dexcom or Libre)
 - cgm_glucose_window — all readings over last N hours (default 24); reports hours_covered + observed_window
 - cgm_daily_summary — mean/median/min/max/stdev + GMI + CV + 2 TIR profiles, computed over hours_covered
+- cgm_time_in_range — windowed TIR / GMI with customizable target range and wake/sleep or UTC hour-of-day filter
 - cgm_meal_response — baseline → peak → return-to-baseline + band (excellent/good/moderate/poor)
 - cgm_hypo_events — hypoglycemia event detection (ADA Level 1 < 70, Level 2 < 54) over an explicit from/to; reports hours_covered + observed_window.hours
 - cgm_authorize_url — Dexcom OAuth authorize URL builder
@@ -29,12 +30,13 @@ Optional env vars:
 - DEXCOM_ENV — sandbox (default) or production
 - DEXCOM_CLIENT_ID, DEXCOM_CLIENT_SECRET — from developer.dexcom.com
 - DEXCOM_REDIRECT_URI — must match exactly what you registered
-- DEXCOM_ACCESS_TOKEN — set after running `wellness-cgm exchange <auth_code>`; without it, mock mode is used
-- DEXCOM_REFRESH_TOKEN — used to refresh access tokens (refresh logic lands later)
+- DEXCOM_ACCESS_TOKEN — set from ~/.wellness-cgm-mcp/tokens.json after running `wellness-cgm exchange <auth_code>`; without it (or Libre creds), mock mode is used
+- DEXCOM_REFRESH_TOKEN — saved by `exchange` for future refresh-token rotation
 - LIBRELINKUP_EMAIL, LIBRELINKUP_PASSWORD — FreeStyle Libre via LibreLink Up (same login as the LibreLinkUp app)
-- LIBRELINKUP_REGION — eu (default) | us | de | fr | au | jp ...; login also auto-follows a regional redirect
+- LIBRELINKUP_REGION — eu (default) | us | de | fr | au | jp ...; strictly validated shard code; login auto-follows one valid regional redirect
 - LIBRELINKUP_PATIENT_ID — pin a specific sensor if you follow more than one
-- WELLNESS_CGM_LOCAL_DIR — defaults to ~/.wellness-cgm
+- LIBRELINKUP_TOKEN, LIBRELINKUP_ACCOUNT_ID — optional pre-issued LibreLink Up bearer token + account id
+- WELLNESS_CGM_HOST, WELLNESS_CGM_PORT, WELLNESS_CGM_TRANSPORT, WELLNESS_CGM_ALLOWED_ORIGIN — optional loopback-only HTTP transport settings (default 127.0.0.1:3012)
 - WELLNESS_CGM_QUIET=1 — suppress the stderr community CTA
 
 Workflow for agents:

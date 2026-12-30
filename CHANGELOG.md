@@ -7,7 +7,15 @@ This is a release candidate, not evidence of an npm publication. Existing instal
 - HTTP transport accepts loopback only. LAN addresses and wildcard binds are rejected; use stdio or a local loopback client instead.
 - Wellness profiles are validated, limited to 256 KiB, and protected with a cooperative lock. Oversized or invalid existing profiles must be corrected before use. Symbolic links, including dangling links and legacy profile paths, are rejected. These checks do not guarantee safety against a hostile local filesystem or non-cooperating processes.
 - MCP inputs have a 10,000-element budget and HTTP bodies are limited to 1 MiB; compressed request bodies are rejected. Previously accepted oversized requests may now fail; reduce request sizes rather than disabling validation.
-- Dependency fixes are included. Upgrade explicitly after publication and restart the connector; old installations retain their previous behavior.
+- Dependency fixes are included (including `hono` 4.13.28, `@hono/node-server` 2.1.13, and `cross-spawn` 7.1.2 on 2026-12-24). Upgrade explicitly after publication and restart the connector; old installations retain their previous behavior.
+
+### Pre-release hardening & fixes (2026-12-24)
+
+- **Security:** Strictly validate `LIBRELINKUP_REGION` and LibreLink Up login redirect region codes (`^[a-z][a-z0-9]{1,7}$`) so malformed env/redirect values cannot inject hosts or escape `*.libreview.io`.
+- **Reliability:** Add `AbortSignal.timeout` (default 15 s) to all outbound Dexcom and LibreLink Up `fetch` calls; validate `WELLNESS_CGM_PORT` (`0..65535`); guard Dexcom token exchange against missing `access_token` / non-finite `expires_in` and normalize `DEXCOM_ENV`.
+- **Correctness:** Fix chronological ordering of `mockReadings()` (removed accidental `.reverse()`) and sort Dexcom v3 `/egvs` ascending so `cgm_glucose_now` and `cgm_demo` return the newest reading rather than the oldest; reject inverted `target_low >= target_high` in `cgm_time_in_range` and invalid `meal_time` in `cgm_meal_response`.
+- **Privacy & CLI:** Wire `privacy_mode` (`summary` redacts `patientId`, `firstName`, `lastName`, `sensor`) across read tools including `cgm_libre_login`; fix `status`, `doctor`, and `cgm_quickstart` to report `mode: "live"` for FreeStyle Libre; harden `exchange` token writes with symlink checks, atomic `0600` temp-file rename, and fixed shell export snippet; implement `WELLNESS_CGM_TRANSPORT=http`, `--help`, and `--version`.
+- **Registry & Docs:** Enrich `server.json` (`2025-12-11` schema) with `title`, `registryBaseUrl`, `runtimeHint`, and full optional `environmentVariables` (`isSecret` flags); fix README port (`3012`), tool count (`19`), missing `cgm_time_in_range` entry, `SECURITY.md`, `privacy-audit`, `llms.txt`, `AGENTS.md`, and broken Smithery docs link.
 
 ## Unreleased
 

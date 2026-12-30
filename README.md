@@ -3,7 +3,7 @@
 
 <h3 align="center">
   Local-first continuous glucose monitor MCP for AI agents.<br>
-  Dexcom Developer API. <strong>Levels-killer pattern, agent-first, $0.</strong>
+  Dexcom Developer API + FreeStyle Libre (LibreLink Up). <strong>Levels-killer pattern, agent-first, $0.</strong>
 </h3>
 
 <p align="center">
@@ -36,11 +36,11 @@ Default is **stdio**. Optional Streamable HTTP — no session id, JSON responses
 
 ```bash
 npx -y wellness-cgm-mcp@0.7.0 --http
-# GET  http://127.0.0.1:3000/health
-# POST http://127.0.0.1:3000/mcp   (sessionless)
+# GET  http://127.0.0.1:3012/health
+# POST http://127.0.0.1:3012/mcp   (sessionless)
 ```
 
-Env: `WELLNESS_CGM_HOST`, `WELLNESS_CGM_PORT`, `WELLNESS_CGM_TRANSPORT=http`.
+Env: `WELLNESS_CGM_HOST` (`127.0.0.1`, `::1`, or `localhost`), `WELLNESS_CGM_PORT` (default `3012`), `WELLNESS_CGM_TRANSPORT=http`, `WELLNESS_CGM_ALLOWED_ORIGIN`.
 
 <!-- /delx-wellness header v2 -->
 
@@ -65,7 +65,7 @@ npx -y wellness-cgm-mcp@0.7.0 status
 # }
 ```
 
-The agent now has 10 CGM tools. Without a Dexcom token, every tool returns synthetic readings tagged `mock: true` — perfect for prototyping.
+The agent now has 19 CGM tools (and 5 MCP resources). Without Dexcom or FreeStyle Libre credentials, every glucose tool returns synthetic readings tagged `mock: true` — perfect for prototyping.
 
 ## Live setup (Dexcom Developer)
 
@@ -80,10 +80,10 @@ export DEXCOM_REDIRECT_URI=https://your.callback/redirect
 # 3. Get the OAuth URL, open it, grant access, copy the code from the redirect
 npx -y wellness-cgm-mcp@0.7.0 authorize
 
-# 4. Swap code for tokens
+# 4. Swap code for tokens (writes ~/.wellness-cgm-mcp/tokens.json mode 0600 without printing secrets)
 npx -y wellness-cgm-mcp@0.7.0 exchange <auth_code_from_redirect>
 
-# 5. Set DEXCOM_ACCESS_TOKEN to the access_token, restart the MCP — flips from mock to live.
+# 5. Export DEXCOM_ACCESS_TOKEN from ~/.wellness-cgm-mcp/tokens.json and restart the MCP — flips from mock to live.
 ```
 
 ## Live setup (FreeStyle Libre — the OTC sensor)
@@ -96,7 +96,7 @@ export LIBRELINKUP_EMAIL=you@example.com
 export LIBRELINKUP_PASSWORD=...
 # Optional: region shard if you're not on EU/global, and a pinned sensor:
 export LIBRELINKUP_REGION=us            # eu (default) | us | de | fr | au | jp ...
-# export LIBRELINKUP_PATIENT_ID=<id>    # only if you follow more than one sensor
+# export LIBRELINKUP_PATIENT_ID=<id>    # required if you follow more than one sensor
 
 # Verify credentials + list the sensor(s) you follow (never prints the token):
 npx -y wellness-cgm-mcp@0.7.0 libre-login
@@ -143,6 +143,7 @@ It answers *"can this provider cover a span this wide?"* — never *"did this pa
 | **`cgm_glucose_now`** | **Most recent EGV + trend.** Always check `latest.timestamp` before relying on a reading. This tool is not for treatment decisions. |
 | `cgm_glucose_window` | All EGVs over last N hours (+ `hours_covered` — see the Libre ~12h limit) |
 | **`cgm_daily_summary`** | **Mean / GMI / CV / 2 TIR profiles — over `hours_covered`, not the requested window** |
+| **`cgm_time_in_range`** | **Windowed TIR / GMI with custom target range + wake/sleep or UTC hour-of-day filter** |
 | **`cgm_meal_response`** | **Baseline → peak → return + band** |
 | `cgm_authorize_url` | Dexcom OAuth URL builder |
 | **`cgm_hypo_events`** | **Hypo event detection (ADA Level 1 < 70, Level 2 < 54) — "no events" applies to `hours_covered` only** |
@@ -189,9 +190,10 @@ Levels charges $199/mo for this. Here it is, free, local-first, MCP.
 
 ## Privacy
 
-- ✅ **Credentials local only** — `DEXCOM_ACCESS_TOKEN` / `LIBRELINKUP_*` stay in env vars; the LibreLink Up auth token is never returned in tool output.
+- ✅ **Credentials local only** — `DEXCOM_ACCESS_TOKEN` / `LIBRELINKUP_*` stay in env vars (or `~/.wellness-cgm-mcp/tokens.json`, mode `0600`, when using `exchange`); tokens and passwords are never printed or returned in tool output.
+- ✅ **No glucose disk cache** — glucose readings stay in memory per call; only the optional shared non-secret wellness profile is written to `~/.delx-wellness/profile.json` (`0600`, validated, 256 KiB cap, symlink-rejected).
 - ✅ **Mock mode by default** — every tool returns synthetic data with `mock: true` until a provider is configured.
-- ✅ **No third-party telemetry** — outbound calls go only to your CGM provider (Dexcom or, for Libre, Abbott's LibreLink Up API).
+- ✅ **No third-party telemetry** — outbound calls go only to your CGM provider (Dexcom or, for Libre, Abbott's LibreLink Up API, with strict regional shard validation and request timeouts).
 
 Run `wellness-cgm-mcp doctor` to inspect.
 

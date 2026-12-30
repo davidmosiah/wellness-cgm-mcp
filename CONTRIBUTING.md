@@ -9,10 +9,10 @@ Thanks for considering a contribution to wellness-cgm-mcp.
 
 ## High-leverage areas
 
-- **FreeStyle Libre via LibreLink Up** — community proxy used by xDrip. Big audience: Libre is the most popular CGM globally.
 - **Refresh-token rotation** for Dexcom (currently access_token must be re-set manually).
 - **Cross-meal correlation** — pull meals from wellness-nourish, glucose from here, return a per-meal report.
 - **Threshold alerts** — agent gets notified when glucose stays > X for Y minutes.
+- **Real-device LibreLink Up verification** — edge cases across Abbott regional shards and mmol/L accounts.
 
 ## Tone
 

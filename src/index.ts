@@ -23,12 +23,45 @@ async function runStdio(): Promise<void> {
   await server.connect(transport);
 }
 
+function parseHttpPort(raw: string | undefined): number {
+  if (raw === undefined) return DEFAULT_PORT;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error("WELLNESS_CGM_PORT must be an integer between 0 and 65535.");
+  }
+  const port = Number(trimmed);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("WELLNESS_CGM_PORT must be an integer between 0 and 65535.");
+  }
+  return port;
+}
+
+function usageText(): string {
+  return [
+    `${SERVER_NAME} v${SERVER_VERSION}`,
+    "",
+    "Usage:",
+    "  wellness-cgm                         Run MCP stdio server (default).",
+    "  wellness-cgm --http                  Run MCP Streamable HTTP server (loopback only).",
+    "  wellness-cgm call <tool> [--json {}] Invoke an MCP tool directly via CLI.",
+    "  wellness-cgm doctor                  Local DX checks.",
+    "  wellness-cgm status                  Show current configuration.",
+    "  wellness-cgm setup [client]          Print MCP client config snippet.",
+    "  wellness-cgm authorize               Print Dexcom OAuth authorize URL.",
+    "  wellness-cgm exchange <code>         Swap an auth code and save tokens (mode 0600).",
+    "  wellness-cgm libre-login             Log in to FreeStyle Libre (LibreLink Up) + list sensors.",
+    "  wellness-cgm onboarding [en|pt-BR]   Print the shared wellness onboarding flow.",
+    "  wellness-cgm --version | -v          Print version.",
+    "  wellness-cgm --help | -h             Show this help.",
+  ].join("\n");
+}
+
 async function runHttp(): Promise<void> {
   const app = express();
   const configuredHost = process.env.WELLNESS_CGM_HOST ?? DEFAULT_HOST;
   const host = localHttpHost(configuredHost);
   const originHost = configuredHost.toLowerCase() === "localhost" ? "localhost" : host;
-  const port = Number(process.env.WELLNESS_CGM_PORT ?? DEFAULT_PORT);
+  const port = parseHttpPort(process.env.WELLNESS_CGM_PORT);
   const allowedOrigin = process.env.WELLNESS_CGM_ALLOWED_ORIGIN ?? formatLocalHttpOrigin(originHost, port);
 
   app.use(express.json({ limit: "1mb", inflate: false }));
@@ -60,29 +93,20 @@ async function runHttp(): Promise<void> {
 }
 
 const args = process.argv.slice(2);
+const transportEnv = (process.env.WELLNESS_CGM_TRANSPORT ?? "").trim().toLowerCase();
 
-if (args.includes("--http")) {
-  await runHttp();
-} else if (isCliCommand(args)) {
+if (isCliCommand(args)) {
   const code = await runCliCommand(args);
   process.exit(code);
+} else if (args.includes("--version") || args.includes("-v")) {
+  console.log(SERVER_VERSION);
+} else if (args.includes("--help") || args.includes("-h")) {
+  console.log(usageText());
+} else if (args.includes("--http") || (args.length === 0 && transportEnv === "http")) {
+  await runHttp();
 } else if (args.length === 0 || args.includes("--stdio")) {
   await runStdio();
 } else {
-  console.error(
-    [
-      `${SERVER_NAME} v${SERVER_VERSION}`,
-      "",
-      "Usage:",
-      "  wellness-cgm                Run MCP stdio server (default).",
-      "  wellness-cgm --http         Run MCP Streamable HTTP server.",
-      "  wellness-cgm doctor         Local DX checks.",
-      "  wellness-cgm status         Show current configuration.",
-      "  wellness-cgm setup [client] Print MCP client config snippet.",
-      "  wellness-cgm authorize      Print Dexcom OAuth authorize URL.",
-      "  wellness-cgm exchange <code> Swap an auth code for an access_token.",
-      "  wellness-cgm libre-login    Log in to FreeStyle Libre (LibreLink Up) + list sensors.",
-    ].join("\n"),
-  );
+  console.error(usageText());
   process.exit(1);
 }

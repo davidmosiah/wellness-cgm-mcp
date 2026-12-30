@@ -1,3 +1,4 @@
+import { fetchProvider, providerJson } from "./provider-response.js";
 /**
  * LibreLink Up client — FreeStyle Libre (the OTC sensor) support.
  *
@@ -28,6 +29,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  DEFAULT_FETCH_TIMEOUT_MS,
   LIBRELINKUP_DEFAULT_REGION,
   LIBRELINKUP_PRODUCT,
   LIBRELINKUP_VERSION,
@@ -64,6 +66,7 @@ export interface LibreLinkUpClientOptions {
   accountId?: string;
   patientId?: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }
 
 /** LibreLink Up encodes trend as 1..5 (FallingQuickly..RisingQuickly). Map to Dexcom-style arrows. */
@@ -116,15 +119,22 @@ export class LibreLinkUpClient {
   private token?: string;
   private accountId?: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(opts: LibreLinkUpClientOptions = {}) {
     this.email = opts.email ?? process.env.LIBRELINKUP_EMAIL;
     this.password = opts.password ?? process.env.LIBRELINKUP_PASSWORD;
-    this.region = opts.region ?? process.env.LIBRELINKUP_REGION ?? LIBRELINKUP_DEFAULT_REGION;
+    const rawRegion = (opts.region ?? process.env.LIBRELINKUP_REGION ?? LIBRELINKUP_DEFAULT_REGION).trim().toLowerCase();
+    this.region = rawRegion || LIBRELINKUP_DEFAULT_REGION;
     this.fixedPatientId = opts.patientId ?? process.env.LIBRELINKUP_PATIENT_ID;
     this.token = opts.token ?? process.env.LIBRELINKUP_TOKEN;
     this.accountId = opts.accountId ?? process.env.LIBRELINKUP_ACCOUNT_ID;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    const configuredTimeout = opts.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+    if (!Number.isSafeInteger(configuredTimeout) || configuredTimeout <= 0 || configuredTimeout > 2147483647) {
+      throw new Error("timeoutMs must be a positive finite number");
+    }
+    this.timeoutMs = configuredTimeout;
   }
 
   /** True when we have enough to authenticate: either email+password or an existing token. */
@@ -141,18 +151,17 @@ export class LibreLinkUpClient {
     return libreLinkUpBase(region ?? this.region);
   }
 
-  private headers(extra: Record<string, string> = {}): Record<string, string> {
+  private headers(authenticated = true): Record<string, string> {
     const h: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json",
       product: LIBRELINKUP_PRODUCT,
       version: LIBRELINKUP_VERSION,
       "User-Agent": USER_AGENT,
-      ...extra,
     };
-    if (this.token) h.Authorization = `Bearer ${this.token}`;
+    if (authenticated && this.token) h.Authorization = `Bearer ${this.token}`;
     // The 4.x API requires the SHA-256 hex of the account id once known.
-    if (this.accountId) h["account-id"] = createHash("sha256").update(this.accountId).digest("hex");
+    if (authenticated && this.accountId) h["account-id"] = createHash("sha256").update(this.accountId).digest("hex");
     return h;
   }
 
@@ -170,25 +179,27 @@ export class LibreLinkUpClient {
     let region = this.region;
     // Up to one redirect hop (login can shard you to a regional host).
     for (let hop = 0; hop < 2; hop++) {
-      const res = await this.fetchImpl(`${this.base(region)}/llu/auth/login`, {
+      const res = await fetchProvider(this.fetchImpl, `${this.base(region)}/llu/auth/login`, {
         method: "POST",
-        headers: this.headers(),
+        headers: this.headers(false),
         body: JSON.stringify({ email: this.email, password: this.password }),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
       if (!res.ok) throw new Error(`LibreLink Up login failed: HTTP ${res.status}`);
-      const json = (await res.json()) as { status?: number; data?: Record<string, unknown> };
+      const json = (await providerJson(res)) as { status?: number; data?: Record<string, unknown> };
       const data = json.data ?? {};
-      // status 2 + data.redirect => retry on the region-specific host.
-      const redirectRegion = (data.region as string | undefined) ?? undefined;
+      // status 2 + data.redirect => retry on the region-specific host (validated against *.libreview.io).
+      const redirectRegion = typeof data.region === "string" ? data.region.trim().toLowerCase() : undefined;
       if (data.redirect === true && redirectRegion && redirectRegion !== region) {
+        this.base(redirectRegion);
         region = redirectRegion;
         continue;
       }
       const auth = (data.authTicket ?? data.AuthTicket) as Record<string, unknown> | undefined;
       const user = (data.user ?? data.User) as Record<string, unknown> | undefined;
-      const token = String(auth?.token ?? "");
+      const token = typeof auth?.token === "string" ? auth.token.trim() : "";
       const accountId = String(user?.id ?? data.id ?? "");
-      if (!token) throw new Error("LibreLink Up login returned no auth token (check credentials/region)");
+      if (!token || /\s/.test(token)) throw new Error("LibreLink Up login returned no auth token (check credentials/region)");
       this.token = token;
       this.accountId = accountId || undefined;
       this.region = region;
@@ -204,9 +215,12 @@ export class LibreLinkUpClient {
   /** List the patients (sensors) this account follows. The account's own sensor is one of them. */
   async getConnections(): Promise<LibreLinkUpConnection[]> {
     if (!this.token) await this.login();
-    const res = await this.fetchImpl(`${this.base()}/llu/connections`, { headers: this.headers() });
+    const res = await fetchProvider(this.fetchImpl, `${this.base()}/llu/connections`, {
+      headers: this.headers(),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
     if (!res.ok) throw new Error(`LibreLink Up connections failed: HTTP ${res.status}`);
-    const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
+    const json = (await providerJson(res)) as { data?: Array<Record<string, unknown>> };
     return (json.data ?? []).map((c) => {
       const measurement = (c.glucoseMeasurement ?? c.GlucoseMeasurement) as Record<string, unknown> | undefined;
       return {
@@ -219,10 +233,13 @@ export class LibreLinkUpClient {
     });
   }
 
-  /** Resolve the patientId to query: explicit override, else the first connection. */
+  /** Resolve the patientId to query: explicit override, else the only connection. */
   async resolvePatientId(): Promise<string> {
     if (this.fixedPatientId) return this.fixedPatientId;
     const conns = await this.getConnections();
+    if (conns.length > 1) {
+      throw new Error("Multiple LibreLink Up connections. Set LIBRELINKUP_PATIENT_ID before reading glucose.");
+    }
     if (conns.length === 0 || !conns[0].patientId) {
       throw new Error("No LibreLink Up connections found — accept a sharing invite or set LIBRELINKUP_PATIENT_ID");
     }
@@ -236,11 +253,12 @@ export class LibreLinkUpClient {
   async getGraph(patientId?: string): Promise<GlucoseReading[]> {
     if (!this.token) await this.login();
     const id = patientId ?? (await this.resolvePatientId());
-    const res = await this.fetchImpl(`${this.base()}/llu/connections/${encodeURIComponent(id)}/graph`, {
+    const res = await fetchProvider(this.fetchImpl, `${this.base()}/llu/connections/${encodeURIComponent(id)}/graph`, {
       headers: this.headers(),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) throw new Error(`LibreLink Up graph failed: HTTP ${res.status}`);
-    const json = (await res.json()) as {
+    const json = (await providerJson(res)) as {
       data?: { connection?: Record<string, unknown>; graphData?: Array<Record<string, unknown>> };
     };
     const data = json.data ?? {};

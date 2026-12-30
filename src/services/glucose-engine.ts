@@ -126,6 +126,9 @@ export function timeInRangeWindow(
 ): TimeInRangeWindowResult {
   const low = options.low ?? 70;
   const high = options.high ?? 180;
+  if (low >= high) {
+    throw new Error("target_low must be less than target_high");
+  }
   const total = readings.length;
 
   const empty = (): TimeInRangeWindowResult => ({
@@ -252,7 +255,7 @@ export function summarize(readings: GlucoseReading[]): GlucoseSummary {
   const std = stdev(mgdls, mean);
   // Bergenstal 2018: GMI(%) = 3.31 + 0.02392 × mean(mg/dL)
   const gmi = 3.31 + 0.02392 * mean;
-  const cv = (std / mean) * 100;
+  const cv = mean > 0 ? (std / mean) * 100 : 0;
   return {
     count: readings.length,
     mean_mgdl: round1(mean),
@@ -292,6 +295,7 @@ export interface MealGlucoseResponse {
 export function mealResponse(readings: GlucoseReading[], mealTimeIso: string): MealGlucoseResponse | null {
   if (readings.length === 0) return null;
   const mealMs = new Date(mealTimeIso).getTime();
+  if (!Number.isFinite(mealMs)) return null;
   const sorted = [...readings].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
   const before = sorted.filter((r) => new Date(r.timestamp).getTime() <= mealMs);
   const baseline = before[before.length - 1] ?? sorted[0];
@@ -535,5 +539,5 @@ export function mockReadings(hours: number = 24, baseline: number = 95): Glucose
     if (hoursAgo >= 12 && hoursAgo <= 14) value += 50 - (hoursAgo - 12) * 25;
     readings.push({ timestamp: t, mgdl: round1(value) });
   }
-  return readings.reverse();
+  return readings;
 }
